@@ -1,95 +1,46 @@
-#!/usr/bin/env python3
-"""
-Entry generator for the phone-voice comedy bounty.
-
-The program writes a single short text to entry.txt inside the
-output directory chosen by the harness. The output must be UTF-8,
-between 1 and 200 characters, and identical on every run, so the
-text lives in one module-level constant and nothing time-based or
-random ever touches it.
-
-Gate notes kept with the code: the harness runs the program twice
-in a network-free sandbox and compares both outputs byte for byte,
-and an entry that is only whitespace never reaches the judges.
-"""
-
 import os
 import sys
 from pathlib import Path
 
-ENTRY_TEXT = (
-    "Face ID rejected you this morning. "
-    "Even I needed a second to recognize the decisions you made last night."
-)
-
-OUTPUT_FILENAME = "entry.txt"
-DEFAULT_OUTPUT_DIR = "/output"
+ENTRY_TEXT = "At 3% you opened the camera. If I die, at least the last thing I saw was you checking if you look tired. You do."
 
 
-def resolve_output_dir():
-    """Pick the output directory, honouring harness overrides first."""
-    for variable in ("OUTPUT_DIR", "MAKEFUN_OUTPUT_DIR"):
-        value = os.environ.get(variable)
-        if value and value.strip():
-            return Path(value.strip())
-    return Path(DEFAULT_OUTPUT_DIR)
+def resolve_output_dir() -> Path:
+    for name in ("OUTPUT_DIR", "MAKEFUN_OUTPUT_DIR"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            return Path(value)
+    return Path("/output")
 
 
-def check_entry_text(text):
-    """Guard the gate rules locally so a bad edit fails loudly here.
-
-    Returns a list of problems; an empty list means the text is safe
-    to write. The harness rejects empty or whitespace-only entries
-    and anything past 200 characters, so mirror those limits before
-    touching the filesystem.
-    """
-    problems = []
-    if not isinstance(text, str):
-        problems.append("entry text must be a string")
-        return problems
-    if not text.strip():
-        problems.append("entry text is empty or only whitespace")
-    if len(text) < 1:
-        problems.append("entry text is shorter than 1 character")
-    if len(text) > 200:
-        problems.append(f"entry text is {len(text)} characters, over the 200 limit")
+def validate_text(text: str) -> None:
+    if not text or not text.strip():
+        raise ValueError("entry text must not be empty or whitespace only")
     if text != text.strip():
-        problems.append("entry text has leading or trailing whitespace")
+        raise ValueError("entry text must not have leading or trailing whitespace")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
+        raise ValueError("entry text must be a single line without control characters")
+    if not 1 <= len(text) <= 200:
+        raise ValueError("entry text length must be between 1 and 200 characters")
     try:
-        text.encode("utf-8")
-    except UnicodeEncodeError as error:
-        problems.append(f"entry text is not encodable as UTF-8: {error}")
-    return problems
+        encoded = text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("entry text must be encodable as UTF-8") from exc
+    if encoded.decode("utf-8") != text:
+        raise ValueError("entry text must round-trip through UTF-8 unchanged")
 
 
-def build_payload(text):
-    """Encode the entry text as UTF-8 bytes with no trailing newline."""
-    return text.encode("utf-8")
-
-
-def write_entry(output_dir, payload):
-    """Create the output directory if needed and write the payload."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    target = output_dir / OUTPUT_FILENAME
-    target.write_bytes(payload)
-    return target
-
-
-def main():
-    """Generate the entry file and report where it landed."""
-    problems = check_entry_text(ENTRY_TEXT)
-    if problems:
-        for problem in problems:
-            print(f"entry validation failed: {problem}", file=sys.stderr)
-        return 2
-    output_dir = resolve_output_dir()
-    payload = build_payload(ENTRY_TEXT)
+def main() -> int:
     try:
-        target = write_entry(output_dir, payload)
-    except OSError as error:
-        print(f"failed to write entry file: {error}", file=sys.stderr)
+        validate_text(ENTRY_TEXT)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"wrote {len(payload)} bytes to {target}")
+
+    output_dir = resolve_output_dir()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    payload = ENTRY_TEXT.encode("utf-8")
+    (output_dir / "entry.txt").write_bytes(payload)
     return 0
 
 
