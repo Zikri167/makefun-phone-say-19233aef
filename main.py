@@ -1,46 +1,54 @@
+"""Write the phone-say entry text to the output directory."""
+
 import os
 import sys
 from pathlib import Path
 
-ENTRY_TEXT = "At 3% you opened the camera. If I die, at least the last thing I saw was you checking if you look tired. You do."
+ENTRY_TEXT = "I'm at 2%, you're at 100% confidence you'll find a charger. One of us is dying, the other is in denial."
 
 
 def resolve_output_dir() -> Path:
-    for name in ("OUTPUT_DIR", "MAKEFUN_OUTPUT_DIR"):
-        value = os.environ.get(name, "").strip()
-        if value:
-            return Path(value)
-    return Path("/output")
+    """Pick the output directory from the environment, with a fallback."""
+    raw = os.environ.get("OUTPUT_DIR") or os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    return Path(raw)
 
 
-def validate_text(text: str) -> None:
+def validate_text(text: str) -> str | None:
+    """Return an error message when the text is unusable, else None."""
     if not text or not text.strip():
-        raise ValueError("entry text must not be empty or whitespace only")
+        return "entry text is empty"
     if text != text.strip():
-        raise ValueError("entry text must not have leading or trailing whitespace")
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
-        raise ValueError("entry text must be a single line without control characters")
+        return "entry text has leading or trailing whitespace"
     if not 1 <= len(text) <= 200:
-        raise ValueError("entry text length must be between 1 and 200 characters")
+        return f"entry text length {len(text)} is outside 1-200"
+    for index, ch in enumerate(text):
+        code = ord(ch)
+        if code < 32 or 127 <= code <= 159:
+            return f"entry text has control character U+{code:04X} at position {index}"
     try:
-        encoded = text.encode("utf-8")
-    except UnicodeEncodeError as exc:
-        raise ValueError("entry text must be encodable as UTF-8") from exc
-    if encoded.decode("utf-8") != text:
-        raise ValueError("entry text must round-trip through UTF-8 unchanged")
+        round_tripped = text.encode("utf-8").decode("utf-8")
+    except UnicodeError as exc:
+        return f"entry text fails UTF-8 round-trip: {exc}"
+    if round_tripped != text:
+        return "entry text changed during UTF-8 round-trip"
+    return None
+
+
+def write_entry(output_dir: Path, text: str) -> Path:
+    """Write the entry text as entry.txt inside output_dir."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    target = output_dir / "entry.txt"
+    target.write_text(text, encoding="utf-8")
+    return target
 
 
 def main() -> int:
-    try:
-        validate_text(ENTRY_TEXT)
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    """Validate the embedded text, then write it out."""
+    problem = validate_text(ENTRY_TEXT)
+    if problem is not None:
+        print(f"error: {problem}", file=sys.stderr)
         return 1
-
-    output_dir = resolve_output_dir()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    payload = ENTRY_TEXT.encode("utf-8")
-    (output_dir / "entry.txt").write_bytes(payload)
+    write_entry(resolve_output_dir(), ENTRY_TEXT)
     return 0
 
 
